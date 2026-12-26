@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Explore Networths Professional Services and request support, with a demonstration of AI-guided service discovery.">
+<meta name="description" content="Explore Networths Professional Services and request support, with AI-guided service discovery.">
 <title>NPS Intelligent Service Hub</title>
 <style>
 :root{--ink:#25211e;--text:#49423c;--muted:#71675d;--navy:#27221d;--teal:#806039;--green:#f2e5d2;--lime:#d9b77d;--bg:#f8f7f5;--border:#e5ded5;--white:#fff;--shadow:0 8px 28px rgba(22,53,60,.07)}
@@ -45,9 +45,9 @@ body{font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55}
 <div class="app"><div class="overlay" id="overlay"></div><aside class="sidebar" id="sidebar">
 <button class="brand" data-nav="home" aria-label="Networths Professional Services, home"><img class="brand-logo" src="networths-logo.webp" alt="Networths"><span class="brand-caption">Professional Services</span></button>
 <div class="nav-label">Service hub</div><nav class="nav" aria-label="Client navigation" id="nav"></nav>
-<div class="staff-nav"><div class="nav-label">Staff workspace</div><nav class="nav" aria-label="Staff demonstration" id="staffNav"></nav></div>
-<div class="side-bottom"><div class="demo-note"><strong><span class="dot"></span> Prototype mode</strong>Explore the experience using sample information. No live services are connected.</div><a class="corp-link" href="https://networths.com.ng/" target="_blank" rel="noopener noreferrer">Visit NPS corporate website</a></div>
-</aside><main class="main"><header class="topbar"><div class="top-left"><button class="mobile-menu" id="menu" aria-label="Open navigation"></button><div class="crumb">Service Hub <span aria-hidden="true">/</span> <strong id="crumb">Overview</strong></div></div><div class="top-right"><span class="pill"><span class="dot"></span> Interactive demo</span><span class="avatar" aria-hidden="true">NPS</span></div></header><div class="content" id="content"></div></main></div>
+<div class="staff-nav"><div class="nav-label">Staff workspace</div><nav class="nav" aria-label="Staff workspace" id="staffNav"></nav></div>
+<div class="side-bottom"><div class="demo-note"><strong><span class="dot"></span> <span id="sideStatus">Preview</span></strong><span id="sideCopy">Checking service availability…</span></div><a class="corp-link" href="https://networths.com.ng/" target="_blank" rel="noopener noreferrer">Visit NPS corporate website</a></div>
+</aside><main class="main"><header class="topbar"><div class="top-left"><button class="mobile-menu" id="menu" aria-label="Open navigation"></button><div class="crumb">Service Hub <span aria-hidden="true">/</span> <strong id="crumb">Overview</strong></div></div><div class="top-right"><span class="pill"><span class="dot"></span> <span id="modeLabel">Connecting…</span></span><span class="avatar" aria-hidden="true">NPS</span></div></header><div class="content" id="content"></div></main></div>
 <dialog id="dialog"><div class="modal-content" id="modal"></div></dialog><div class="toast" id="toast" role="status"></div>
 <script src="app.js"></script>
 </body></html>
