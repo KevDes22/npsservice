@@ -1,0 +1,13 @@
+name = "nps-service-hub"
+main = "worker/index.mjs"
+compatibility_date = "2026-12-26"
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+[ai]
+binding = "AI"
+[vars]
+INTAKE_MODE = "off"
+AI_MODEL = ""
+PRIVACY_VERSION = "pilot-v1"
