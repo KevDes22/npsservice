@@ -54,7 +54,7 @@ export async function dispatch(req,env){const url=new URL(req.url),path=url.path
  if(path==='/api/staff/assistant-metrics'&&method==='GET'){if(profile.role!=='admin')throw new Fault(403,'Administrator access required');const from=new Date(Date.now()-29*86400000).toISOString().slice(0,10);return json(await rest(env,'assistant_metrics?day=gte.'+from+'&select=day,intent,service_key,hits&order=day.desc&limit=5000'))}
 
  if(path==='/api/staff/consultation'&&method==='GET')return json({booking_url:bookingUrl(env)});
- if(path==='/api/staff/report'&&method==='GET'){const range=reportRange(url);return json(await rpc(env,'staff_report',{p_actor:profile.user_id,p_from:range.from,p_to:range.to}))}
+ if(path==='/api/staff/report'&&method==='GET'){const range=reportRange(url),scope=url.searchParams.get('scope');if(scope!==null&&!['live','test'].includes(scope))throw new Fault(400,'Invalid report scope');const args={p_actor:profile.user_id,p_from:range.from,p_to:range.to};return json(await rpc(env,scope===null?'staff_report':'staff_report_view',scope===null?args:{...args,p_scope:scope}))}
  const outcomePath=path.match(/^\/api\/staff\/requests\/([^/]+)\/outcome$/);
  if(outcomePath&&uuid.test(outcomePath[1])){const id=outcomePath[1];if(method==='GET'){const rows=await rest(env,'lead_outcomes?request_id=eq.'+id+'&select=outcome,changed_at');return json(rows?.[0]||{outcome:'Open'})}
  if(method==='PATCH'){const p=await body(req);if(!['Open','Qualified','Converted','Lost'].includes(p.outcome))throw new Fault(400,'Invalid lead outcome');return json(await rpc(env,'set_lead_outcome',{p_actor:profile.user_id,p_id:id,p_outcome:p.outcome}))}}
