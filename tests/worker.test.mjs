@@ -74,7 +74,7 @@ test('lead outcome is authenticated, validated and stored separately via audited
 test('pilot requests retain fictional tag and live intake requires distinct privacy version',async()=>{
  assert.equal(validateRequest(data,env).privacy_version,'pilot-v1');
  assert.equal((await worker.fetch(req('requests','POST',data),{...env,INTAKE_MODE:'live',PRIVACY_VERSION:'pilot-v1'})).status,503);
- assert.equal((await worker.fetch(req('requests','POST',data),{...env,INTAKE_MODE:'live',PRIVACY_VERSION:'live-v1'})).status,201);
+ assert.equal((await worker.fetch(req('requests','POST',{...data,privacy_version:'live-v1'}),{...env,INTAKE_MODE:'live',PRIVACY_VERSION:'live-v1'})).status,201);
 });
 
 test('notification test may only queue configured admin-only preview jobs',async()=>{
@@ -107,3 +107,13 @@ test('published FAQ is selected without inventing details and analytics never st
 test('knowledge editing is restricted to administrators; publish requires explicit boolean and active service',async()=>{const h={Authorization:'Bearer valid'},payload={question:'What is included?',answer:'Campaign planning',service_id:'marketing',active:false,keywords:['campaign planning']};assert.equal((await worker.fetch(req('staff/knowledge','POST',payload),env)).status,401);assert.equal((await worker.fetch(req('staff/knowledge','POST',payload,h),env)).status,403);const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>{if(url.includes('/staff_profiles'))return response([{user_id:ID,display_name:'Admin',role:'admin'}]);if(url.endsWith('/service_faqs')||url.includes('service_faqs?id=eq.'))return response([{id:42,...JSON.parse(opts.body)}]);return before(url,opts)};try{assert.equal((await worker.fetch(req('staff/knowledge','POST',{...payload,active:'true'},h),env)).status,400);assert.equal((await worker.fetch(req('staff/knowledge','POST',{...payload,service_id:'fake'},h),env)).status,400);assert.equal((await worker.fetch(req('staff/knowledge','POST',payload,h),env)).status,201);const a=await (await worker.fetch(req('staff/knowledge/42','PATCH',{...payload,active:true},h),env)).json();assert.equal(a.active,true)}finally{globalThis.fetch=before}});
 
 test('staff reports allow explicit test and real scopes, reject arbitrary scopes, and pass the actor to the scoped RPC',async()=>{const h={Authorization:'Bearer valid'},before=globalThis.fetch;let sent;globalThis.fetch=async(url,opts)=>{if(url.includes('/rpc/staff_report_view')){sent=JSON.parse(opts.body);return response({scope:sent.p_scope,total:sent.p_scope==='test'?2:0})}return before(url,opts)};try{assert.equal((await worker.fetch(req('staff/report?scope=test'),env)).status,401);assert.equal((await worker.fetch(req('staff/report?scope=all','GET',null,h),env)).status,400);for(const scope of ['test','live']){const r=await worker.fetch(req('staff/report?from=2026-09-29&to=2026-12-27&scope='+scope,'GET',null,h),env);assert.equal(r.status,200);assert.equal((await r.json()).total,scope==='test'?2:0);assert.deepEqual(sent,{p_actor:ID,p_from:'2026-09-29',p_to:'2026-12-27',p_scope:scope})}}finally{globalThis.fetch=before}});
+
+test('live intake requires acknowledgement of the currently configured privacy version',async()=>{
+ const live={...env,INTAKE_MODE:'live',PRIVACY_VERSION:'nps-enquiries-2026-12-27-v1'};
+ for(const payload of [data,{...data,privacy_version:'outdated'}]){
+  calls=[];const r=await worker.fetch(req('requests','POST',payload),live);assert.equal(r.status,409);assert.ok(!calls.some(c=>c.url.includes('submit_request')));
+ }
+ calls=[];const r=await worker.fetch(req('requests','POST',{...data,privacy_version:live.PRIVACY_VERSION}),live);
+ assert.equal(r.status,201);assert.equal(JSON.parse(calls.at(-1).opts.body).p.privacy_version,live.PRIVACY_VERSION);
+ const cfg=await worker.fetch(req('config'),live);assert.equal((await cfg.json()).privacy_version,live.PRIVACY_VERSION);
+});
