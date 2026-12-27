@@ -6,5 +6,5 @@ directory = "./dist"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 [vars]
-INTAKE_MODE = "off"
-PRIVACY_VERSION = "pilot-v1"
+INTAKE_MODE = "live"
+PRIVACY_VERSION = "nps-enquiries-2026-12-27-v1"
