@@ -36,3 +36,11 @@ Apply the additive migration `supabase/003_reporting.sql` on the existing test d
 
 ### Controlled notification test
 Apply `supabase/004_notification_test.sql` after the existing staff pilot setup and reporting migration, and update the NPS-owned Apps Script from `automation/Code.gs`. Set Worker secrets `AUTOMATION_TOKEN` (random >=32 chars) and `STAFF_NOTIFICATION_EMAIL` (controlled NPS mailbox); configure matching Script Properties and authorize MailApp. Admins may use **Queue test emails** in the closed preview. This queues two jobs for a fictional request, both directed to the configured staff mailbox, labelled TEST ONLY. The test requires a functioning Apps Script trigger or manual run; queue creation does not prove delivery. No automatic client communication occurs while intake is off. Verify both messages and the outbox before enabling live intake.
+
+### Knowledge-based assistant (current pilot)
+
+The default chatbot is deterministic and model-independent. The Worker matches public NPS services and published FAQs using phrase scoring, spelling-tolerant terms and bounded user-message context. The response never calls Workers AI or a paid LLM. The AI binding is not configured in the current deployment.
+
+Apply `supabase/005_knowledge_chatbot.sql` after migrations 001–004. It adds FAQ keywords, eight starter **drafts** for management review, and daily aggregate intent/service counts. No chat transcripts are written to the database. The assistant is available for catalogue guidance even when `INTAKE_MODE=off`; public request submission and booking remain closed. Staff administrators can edit and publish approved FAQs through Staff dashboard → Knowledge base. Reviewers and anonymous users cannot edit or access draft FAQs or analytics. The seven existing active services are unchanged.
+
+Run `npm test` and `npm run build` before deployment. A previous experimental LLM implementation remains in Git history if a future approved budget makes generative AI desirable. Live provider fees and database/hosting usage remain subject to the providers' terms.

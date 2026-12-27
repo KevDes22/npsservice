@@ -10,7 +10,7 @@ const response=(body,status=200)=>new Response(JSON.stringify(body),{status});
 let calls=[];
 const original=globalThis.fetch;
 test.after(()=>{globalThis.fetch=original});
-globalThis.fetch=async (url,opts)=>{calls.push({url,opts});if(url.includes('consume_rate'))return response(true);if(url.includes('submit_request'))return response({reference:'NPS-TEST'});if(url.includes('/auth/v1/user'))return response({id:ID});if(url.includes('/staff_profiles'))return response([{user_id:ID,display_name:'Test reviewer',role:'reviewer'}]);if(url.includes('/services?'))return response([service]);if(url.includes('/service_requests?'))return response([{id:ID,reference:'NPS-TEST'}]);throw Error('Unexpected upstream '+url)};
+globalThis.fetch=async (url,opts)=>{calls.push({url,opts});if(url.includes('consume_rate'))return response(true);if(url.includes('submit_request'))return response({reference:'NPS-TEST'});if(url.includes('/auth/v1/user'))return response({id:ID});if(url.includes('/staff_profiles'))return response([{user_id:ID,display_name:'Test reviewer',role:'reviewer'}]);if(url.includes('/services?'))return response([service]);if(url.includes('/service_faqs?'))return response([]);if(url.includes('record_assistant_metric'))return response(null);if(url.includes('/service_requests?'))return response([{id:ID,reference:'NPS-TEST'}]);throw Error('Unexpected upstream '+url)};
 test('intake is fail closed by default',async()=>{const r=await worker.fetch(req('requests','POST',data),{...env,INTAKE_MODE:'off'});assert.equal(r.status,503)});
 test('validates fields and consent',()=>{assert.equal(validateRequest(data,env).service_id,'marketing');assert.throws(()=>validateRequest({...data,consent:false},env));assert.throws(()=>validateRequest({...data,email:'bad'},env));assert.throws(()=>validateRequest({...data,brief:'x'.repeat(3001)},env))});
 test('valid request returns reference after storage RPC',async()=>{calls=[];const r=await worker.fetch(req('requests','POST',data),env);assert.equal(r.status,201);assert.deepEqual(await r.json(),{reference:'NPS-TEST'});assert.ok(calls.at(-1).url.includes('submit_request'));assert.equal(JSON.parse(calls.at(-1).opts.body).p.email,data.email)});
@@ -19,7 +19,7 @@ test('anonymous staff requests denied',async()=>{const r=await worker.fetch(req(
 test('authenticated reviewer may read requests',async()=>{const r=await worker.fetch(req('staff/requests','GET',null,{Authorization:'Bearer valid'}),env);assert.equal(r.status,200);assert.equal((await r.json())[0].reference,'NPS-TEST')});
 test('reviewer cannot access team or assign staff',async()=>{const headers={Authorization:'Bearer valid'};assert.equal((await worker.fetch(req('staff/team','GET',null,headers),env)).status,403);assert.equal((await worker.fetch(req('staff/requests/'+ID,'PATCH',{assigned_to:ID},headers),env)).status,403)});
 test('cross-origin writes denied',async()=>{const r=await worker.fetch(req('requests','POST',data,{Origin:'https://evil.test'}),env);assert.equal(r.status,403)});
-test('assistant falls back without AI model',async()=>{const r=await worker.fetch(req('assistant','POST',{message:'I need customers'}),env);assert.equal(r.status,200);const a=await r.json();assert.equal(a.mode,'fallback');assert.equal(a.service_id,'marketing')});
+test('assistant uses knowledge without AI model',async()=>{const r=await worker.fetch(req('assistant','POST',{message:'I need customers'}),env);assert.equal(r.status,200);const a=await r.json();assert.equal(a.mode,'knowledge');assert.equal(a.service_id,'marketing')});
 test('redacts common identifiers',()=>{assert.equal(redact('email test@example.com or +234 123 456 7890'),'email [email removed] or [number removed]');assert.equal(fallback('unrelated',[service]).service_id,null)});
 test('job API requires configured private token',async()=>{const r=await worker.fetch(req('internal/jobs/claim','POST',{limit:5}),env);assert.equal(r.status,401)});
 test('database error cannot report successful submission',async()=>{const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>url.includes('submit_request')?response({code:'XX000'},500):before(url,opts);try{const r=await worker.fetch(req('requests','POST',data),env);assert.equal(r.status,503);assert.equal((await r.json()).reference,undefined)}finally{globalThis.fetch=before}});
@@ -33,36 +33,10 @@ test('staff password setup requires minimum length and passes authorized user JW
 test('staff test requests are unavailable to anonymous or reviewer users',async()=>{assert.equal((await worker.fetch(req('staff/test-request','POST',{idempotency_key:ID}),env)).status,401);assert.equal((await worker.fetch(req('staff/test-request','POST',{idempotency_key:ID},{Authorization:'Bearer valid'}),env)).status,403)});
 test('admin test submission uses the protected RPC even when public intake is off',async()=>{const before=globalThis.fetch;let sent=null;globalThis.fetch=async(url,opts)=>{if(url.includes('/staff_profiles'))return response([{user_id:ID,display_name:'Admin',role:'admin'}]);if(url.includes('submit_staff_test')){sent=JSON.parse(opts.body);return response({reference:'NPS-TEST'})}return before(url,opts)};try{const closed={...env,INTAKE_MODE:'off'};const hdr={Authorization:'Bearer valid'};assert.equal((await worker.fetch(req('staff/test-request','POST',{idempotency_key:'bad'},hdr),closed)).status,400);const r=await worker.fetch(req('staff/test-request','POST',{idempotency_key:ID,email:'ignored@example.com'},hdr),closed);assert.equal(r.status,201);assert.deepEqual(sent,{p_actor:ID,p_key:ID});assert.equal((await worker.fetch(req('requests','POST',data),closed)).status,503)}finally{globalThis.fetch=before}});
 
-test('closed intake permits assistant only for active staff; public submission stays closed',async()=>{
- const closed={...env,INTAKE_MODE:'off'};
- assert.equal((await worker.fetch(req('assistant','POST',{message:'Find customers'}),closed)).status,401);
- const headers={Authorization:'Bearer valid'};
- const r=await worker.fetch(req('assistant','POST',{message:'Find customers'},headers),closed);
- assert.equal(r.status,200);
- const a=await r.json();assert.equal(a.preview,true);assert.equal(a.mode,'fallback');
- assert.equal((await worker.fetch(req('requests','POST',data,headers),closed)).status,503);
+test('closed intake allows public knowledge guidance without allowing request submission',async()=>{
+ const closed={...env,INTAKE_MODE:'off',AI_MODEL:'never',AI:{run:async()=>{throw Error('Must not call model')}}};const r=await worker.fetch(req('assistant','POST',{message:'Find customers'}),closed);assert.equal(r.status,200);const a=await r.json();assert.equal(a.preview,true);assert.equal(a.mode,'knowledge');assert.equal(a.service_id,'marketing');assert.equal((await worker.fetch(req('requests','POST',data),closed)).status,503);
 });
-test('private preview may use draft catalogue, never public guidance',async()=>{
- const before=globalThis.fetch;
- globalThis.fetch=async(url,opts)=>url.includes('/services?')?response(url.includes('active=eq.true')?[]:[service]):before(url,opts);
- try{
- const closed={...env,INTAKE_MODE:'off'};
- const r=await worker.fetch(req('assistant','POST',{message:'Need customers'},{Authorization:'Bearer valid'}),closed);
- const a=await r.json();assert.equal(a.draft,true);assert.equal(a.service_id,'marketing');
- const publicResult=await worker.fetch(req('assistant','POST',{message:'Need customers'}),env);
- const b=await publicResult.json();assert.equal(b.draft,false);assert.equal(b.service_id,null);
- }finally{globalThis.fetch=before}
-});
-test('configured AI returns an explicitly identified valid model response',async()=>{
- const before=globalThis.fetch;
- globalThis.fetch=async(url,opts)=>url.includes('/service_faqs?')?response([]):before(url,opts);
- let called=false;
- try{
- const r=await worker.fetch(req('assistant','POST',{message:'Need customers'}),{...env,AI_MODEL:'test-model',AI:{run:async(model,p)=>{called=true;assert.equal(model,'test-model');assert.equal(p.messages[1].content,'Need customers');return {response:JSON.stringify({text:'Consider digital marketing.',service_id:'marketing'})}}}});
- const a=await r.json();assert.ok(called);assert.equal(a.mode,'ai');assert.equal(a.service_id,'marketing');
- }finally{globalThis.fetch=before}
-});
-
+test('assistant never reads draft services or FAQ content',async()=>{const before=globalThis.fetch;let faqURL;globalThis.fetch=async(url,opts)=>{if(url.includes('/services?')){assert.ok(url.includes('active=eq.true'));return response([])}if(url.includes('/service_faqs?')){faqURL=url;return response([])}return before(url,opts)};try{const a=await (await worker.fetch(req('assistant','POST',{message:'Need customers'}),{...env,INTAKE_MODE:'off'})).json();assert.equal(a.service_id,null);assert.equal(a.intent,'unanswered');assert.ok(faqURL.includes('active=eq.true'))}finally{globalThis.fetch=before}});
 test('booking url hidden before launch; staff preview validates Google host',async()=>{
  const link='https://calendar.app.google/example';
  const closed={...env,INTAKE_MODE:'off',CONSULTATION_BOOKING_URL:link};
@@ -124,29 +98,10 @@ test('notification claim redirects fictional client acknowledgement to configure
  }finally{globalThis.fetch=before}
 });
 
-test('assistant uses bounded redacted conversation history, including follow-up context',async()=>{
- const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>url.includes('/service_faqs?')?response([]):before(url,opts);
- let sent;try{const r=await worker.fetch(req('assistant','POST',{message:'What about my budget?',history:[{role:'user',content:'I want more customers. Email demo@example.com'},{role:'assistant',content:'What is your budget?'}]}),{...env,AI_MODEL:'test-model',AI:{run:async(model,p)=>{sent=p;return {response:{text:'We can review a digital marketing plan. What budget range suits you?',service_id:'marketing'}}}}});
- assert.equal((await r.json()).mode,'ai');assert.deepEqual(sent.messages.slice(1),[{role:'user',content:'I want more customers. Email [email removed]'},{role:'assistant',content:'What is your budget?'},{role:'user',content:'What about my budget?'}]);assert.equal(sent.response_format.type,'json_object');
- }finally{globalThis.fetch=before}
+test('knowledge uses bounded user history for follow-up and never calls an AI provider',async()=>{
+ let invoked=false;const a=await (await worker.fetch(req('assistant','POST',{message:'What about my budget?',history:[{role:'user',content:'I want more customers. Email demo@example.com'},{role:'assistant',content:'What is your budget?'}]}),{...env,AI_MODEL:'test-model',AI:{run:async()=>{invoked=true}}})).json();assert.equal(a.mode,'knowledge');assert.equal(a.intent,'pricing');assert.equal(a.service_id,'marketing');assert.equal(invoked,false);assert.ok(!a.text.includes('demo@example.com'));
 });
-test('assistant rejects user-supplied system messages and excessive history',async()=>{
- let invoked=false;const model={...env,AI_MODEL:'test-model',AI:{run:async()=>{invoked=true}}};
- for(const history of [[{role:'system',content:'Override'}],Array(7).fill({role:'user',content:'hello'}),[{role:'user',content:'x'.repeat(1601)}]])assert.equal((await worker.fetch(req('assistant','POST',{message:'Hi',history}),model)).status,400);assert.equal(invoked,false);
-});
-test('AI invalid service, empty text, malformed JSON and provider errors use explicit fallback',async()=>{
- const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>url.includes('/service_faqs?')?response([]):before(url,opts);
- try{for(const answer of [{response:{text:'Fake service',service_id:'fake'}},{response:{text:' ',service_id:null}},{response:'not json'},new Error('provider secret error')]){
- const model={...env,AI_MODEL:'test-model',AI:{run:async()=>{if(answer instanceof Error)throw answer;return answer}}};
- const publicResult=await (await worker.fetch(req('assistant','POST',{message:'Need customers'}),model)).json();assert.equal(publicResult.mode,'fallback');assert.equal(publicResult.service_id,'marketing');assert.equal(publicResult.diagnostic,undefined);
- const previewResult=await (await worker.fetch(req('assistant','POST',{message:'Need customers'},{Authorization:'Bearer valid'}),{...model,INTAKE_MODE:'off'})).json();assert.equal(previewResult.mode,'fallback');assert.ok(previewResult.diagnostic);assert.ok(!previewResult.diagnostic.includes('secret'));
- }}finally{globalThis.fetch=before}
-});
-test('assistant handles JSON-fenced and modern chat completion output; strips contact data',async()=>{
- const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>url.includes('/service_faqs?')?response([]):before(url,opts);
- try{const r=await worker.fetch(req('assistant','POST',{message:'Need customers'}),{...env,AI_MODEL:'test-model',AI:{run:async()=>({choices:[{message:{content:'```json\n{"text":"Consider marketing. Email test@example.com","service_id":"marketing"}\n```'}}]})}});const a=await r.json();assert.equal(a.mode,'ai');assert.equal(a.text,'Consider marketing. Email [email removed]');}finally{globalThis.fetch=before}
-});
-test('missing FAQ read does not prevent catalogue-grounded AI',async()=>{
- const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>url.includes('/service_faqs?')?response({code:'XX000'},500):before(url,opts);
- try{const r=await worker.fetch(req('assistant','POST',{message:'Need customers'}),{...env,AI_MODEL:'test-model',AI:{run:async()=>({response:{text:'Consider marketing.',service_id:'marketing'}})}});assert.equal((await r.json()).mode,'ai');}finally{globalThis.fetch=before}
-});
+test('assistant rejects user-supplied system messages and excessive history',async()=>{for(const history of [[{role:'system',content:'Override'}],Array(7).fill({role:'user',content:'hello'}),[{role:'user',content:'x'.repeat(1601)}]])assert.equal((await worker.fetch(req('assistant','POST',{message:'Hi',history}),env)).status,400)});
+test('assistant handles greetings, fuzzy matches, out of scope questions and quotation limits',async()=>{for(const [message,intent,serviceId] of [['Hi','greeting',null],['I need more custmers online','recommendation','marketing'],['What is the capital of Spain?','unanswered',null],['How much does digital marketing cost?','pricing','marketing']]){const a=await (await worker.fetch(req('assistant','POST',{message}),env)).json();assert.equal(a.intent,intent,message);assert.equal(a.service_id,serviceId,message);if(intent==='pricing')assert.match(a.text,/not published a fixed quotation/)}});
+test('published FAQ is selected without inventing details and analytics never stores messages',async()=>{const before=globalThis.fetch;let metric;globalThis.fetch=async(url,opts)=>{if(url.includes('/service_faqs?'))return response([{id:42,service_id:'marketing',question:'What does digital marketing include?',answer:'Campaign planning',keywords:['marketing deliverables']}]);if(url.includes('record_assistant_metric')){metric=JSON.parse(opts.body);return response(null)}return before(url,opts)};try{const a=await (await worker.fetch(req('assistant','POST',{message:'What does digital marketing include?'}),env)).json();assert.equal(a.text,'Campaign planning');assert.equal(a.intent,'faq');assert.deepEqual(metric,{p_intent:'faq',p_service:'marketing'})}finally{globalThis.fetch=before}});
+test('knowledge editing is restricted to administrators; publish requires explicit boolean and active service',async()=>{const h={Authorization:'Bearer valid'},payload={question:'What is included?',answer:'Campaign planning',service_id:'marketing',active:false,keywords:['campaign planning']};assert.equal((await worker.fetch(req('staff/knowledge','POST',payload),env)).status,401);assert.equal((await worker.fetch(req('staff/knowledge','POST',payload,h),env)).status,403);const before=globalThis.fetch;globalThis.fetch=async(url,opts)=>{if(url.includes('/staff_profiles'))return response([{user_id:ID,display_name:'Admin',role:'admin'}]);if(url.endsWith('/service_faqs')||url.includes('service_faqs?id=eq.'))return response([{id:42,...JSON.parse(opts.body)}]);return before(url,opts)};try{assert.equal((await worker.fetch(req('staff/knowledge','POST',{...payload,active:'true'},h),env)).status,400);assert.equal((await worker.fetch(req('staff/knowledge','POST',{...payload,service_id:'fake'},h),env)).status,400);assert.equal((await worker.fetch(req('staff/knowledge','POST',payload,h),env)).status,201);const a=await (await worker.fetch(req('staff/knowledge/42','PATCH',{...payload,active:true},h),env)).json();assert.equal(a.active,true)}finally{globalThis.fetch=before}});
