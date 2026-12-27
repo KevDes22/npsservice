@@ -9,5 +9,5 @@ run_worker_first = ["/api/*"]
 binding = "AI"
 [vars]
 INTAKE_MODE = "off"
-AI_MODEL = ""
+AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast"
 PRIVACY_VERSION = "pilot-v1"

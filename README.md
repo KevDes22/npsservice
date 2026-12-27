@@ -27,3 +27,6 @@ Node 24 recommended. `npm test` tests the Worker API against mock Supabase respo
 - Staff records are paged (100 per page); search, counts and CSV export are current-page only. Reviewer can view shared requests; only admins assign and export. No client portal or booking integration. Notification reconciliation is manual in database.
 - Rate limiting is DB-backed; configure periodic cleanup for expired rate_buckets. Production abuse protection, global analytics, notification status UI, audit export, secure privacy policy and deployment review remain outstanding.
 - No paid subscriptions or provider resources are provisioned by committing this branch.
+
+### Private assistant test with intake closed
+With `INTAKE_MODE=off`, sign in as active staff and open AI assistant without refreshing the page. The assistant authenticates the staff session and labels AI inference versus fallback. If no services have been approved, only this protected preview may use the draft catalogue (never public recommendations). Use fictional goals; public request submission stays closed. The configured model is `@cf/meta/llama-3.1-8b-instruct-fp8-fast`; check eligibility and free-tier limits before launch.

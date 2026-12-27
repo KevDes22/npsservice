@@ -32,3 +32,33 @@ test('staff password setup requires minimum length and passes authorized user JW
 
 test('staff test requests are unavailable to anonymous or reviewer users',async()=>{assert.equal((await worker.fetch(req('staff/test-request','POST',{idempotency_key:ID}),env)).status,401);assert.equal((await worker.fetch(req('staff/test-request','POST',{idempotency_key:ID},{Authorization:'Bearer valid'}),env)).status,403)});
 test('admin test submission uses the protected RPC even when public intake is off',async()=>{const before=globalThis.fetch;let sent=null;globalThis.fetch=async(url,opts)=>{if(url.includes('/staff_profiles'))return response([{user_id:ID,display_name:'Admin',role:'admin'}]);if(url.includes('submit_staff_test')){sent=JSON.parse(opts.body);return response({reference:'NPS-TEST'})}return before(url,opts)};try{const closed={...env,INTAKE_MODE:'off'};const hdr={Authorization:'Bearer valid'};assert.equal((await worker.fetch(req('staff/test-request','POST',{idempotency_key:'bad'},hdr),closed)).status,400);const r=await worker.fetch(req('staff/test-request','POST',{idempotency_key:ID,email:'ignored@example.com'},hdr),closed);assert.equal(r.status,201);assert.deepEqual(sent,{p_actor:ID,p_key:ID});assert.equal((await worker.fetch(req('requests','POST',data),closed)).status,503)}finally{globalThis.fetch=before}});
+
+test('closed intake permits assistant only for active staff; public submission stays closed',async()=>{
+ const closed={...env,INTAKE_MODE:'off'};
+ assert.equal((await worker.fetch(req('assistant','POST',{message:'Find customers'}),closed)).status,401);
+ const headers={Authorization:'Bearer valid'};
+ const r=await worker.fetch(req('assistant','POST',{message:'Find customers'},headers),closed);
+ assert.equal(r.status,200);
+ const a=await r.json();assert.equal(a.preview,true);assert.equal(a.mode,'fallback');
+ assert.equal((await worker.fetch(req('requests','POST',data,headers),closed)).status,503);
+});
+test('private preview may use draft catalogue, never public guidance',async()=>{
+ const before=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>url.includes('/services?')?response(url.includes('active=eq.true')?[]:[service]):before(url,opts);
+ try{
+ const closed={...env,INTAKE_MODE:'off'};
+ const r=await worker.fetch(req('assistant','POST',{message:'Need customers'},{Authorization:'Bearer valid'}),closed);
+ const a=await r.json();assert.equal(a.draft,true);assert.equal(a.service_id,'marketing');
+ const publicResult=await worker.fetch(req('assistant','POST',{message:'Need customers'}),env);
+ const b=await publicResult.json();assert.equal(b.draft,false);assert.equal(b.service_id,null);
+ }finally{globalThis.fetch=before}
+});
+test('configured AI returns an explicitly identified valid model response',async()=>{
+ const before=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>url.includes('/service_faqs?')?response([]):before(url,opts);
+ let called=false;
+ try{
+ const r=await worker.fetch(req('assistant','POST',{message:'Need customers'}),{...env,AI_MODEL:'test-model',AI:{run:async(model,p)=>{called=true;assert.equal(model,'test-model');assert.equal(p.messages[1].content,'Need customers');return {response:JSON.stringify({text:'Consider digital marketing.',service_id:'marketing'})}}}});
+ const a=await r.json();assert.ok(called);assert.equal(a.mode,'ai');assert.equal(a.service_id,'marketing');
+ }finally{globalThis.fetch=before}
+});
