@@ -62,3 +62,64 @@ test('configured AI returns an explicitly identified valid model response',async
  const a=await r.json();assert.ok(called);assert.equal(a.mode,'ai');assert.equal(a.service_id,'marketing');
  }finally{globalThis.fetch=before}
 });
+
+test('booking url hidden before launch; staff preview validates Google host',async()=>{
+ const link='https://calendar.app.google/example';
+ const closed={...env,INTAKE_MODE:'off',CONSULTATION_BOOKING_URL:link};
+ assert.equal((await (await worker.fetch(req('config'),closed)).json()).booking_url,null);
+ assert.equal((await worker.fetch(req('staff/consultation'),closed)).status,401);
+ const headers={Authorization:'Bearer valid'};
+ assert.equal((await (await worker.fetch(req('staff/consultation','GET',null,headers),closed)).json()).booking_url,link);
+ assert.equal((await (await worker.fetch(req('staff/consultation','GET',null,headers),{...closed,CONSULTATION_BOOKING_URL:'https://calendar.app.google.evil.test/'})).json()).booking_url,null);
+ assert.equal((await (await worker.fetch(req('config'),{...closed,INTAKE_MODE:'live'})).json()).booking_url,link);
+});
+test('report restricted to staff, validates UTC dates and uses staff-scoped RPC',async()=>{
+ const before=globalThis.fetch;let info;
+ globalThis.fetch=async(url,opts)=>{if(url.includes('/rpc/staff_report')){info=JSON.parse(opts.body);return response({total:3,converted:1,by_service:[]})}return before(url,opts)};
+ try{
+ const h={Authorization:'Bearer valid'};
+ assert.equal((await worker.fetch(req('staff/report'),env)).status,401);
+ assert.equal((await worker.fetch(req('staff/report?from=2027-02-30&to=2027-03-01','GET',null,h),env)).status,400);
+ assert.equal((await worker.fetch(req('staff/report?from=2025-01-01&to=2027-03-01','GET',null,h),env)).status,400);
+ const r=await worker.fetch(req('staff/report?from=2026-12-01&to=2026-12-27','GET',null,h),env);
+ assert.equal(r.status,200);assert.equal((await r.json()).converted,1);
+ assert.deepEqual(info,{p_actor:ID,p_from:'2026-12-01',p_to:'2026-12-27'});
+ } finally {globalThis.fetch=before}
+});
+test('lead outcome is authenticated, validated and stored separately via audited RPC',async()=>{
+ const before=globalThis.fetch;let info;
+ globalThis.fetch=async(url,opts)=>{if(url.includes('/rpc/set_lead_outcome')){info=JSON.parse(opts.body);return response({outcome:'Converted'})}return before(url,opts)};
+ try{
+ const h={Authorization:'Bearer valid'};const path='staff/requests/'+ID+'/outcome';
+ assert.equal((await worker.fetch(req(path,'PATCH',{outcome:'Converted'}),env)).status,401);
+ assert.equal((await worker.fetch(req(path,'PATCH',{outcome:'Bogus'},h),env)).status,400);
+ assert.equal((await worker.fetch(req(path,'PATCH',{outcome:'Converted'},h),env)).status,200);
+ assert.deepEqual(info,{p_actor:ID,p_id:ID,p_outcome:'Converted'});
+ }finally{globalThis.fetch=before}
+});
+test('pilot requests retain fictional tag and live intake requires distinct privacy version',async()=>{
+ assert.equal(validateRequest(data,env).privacy_version,'pilot-v1');
+ assert.equal((await worker.fetch(req('requests','POST',data),{...env,INTAKE_MODE:'live',PRIVACY_VERSION:'pilot-v1'})).status,503);
+ assert.equal((await worker.fetch(req('requests','POST',data),{...env,INTAKE_MODE:'live',PRIVACY_VERSION:'live-v1'})).status,201);
+});
+
+test('notification test may only queue configured admin-only preview jobs',async()=>{
+ const before=globalThis.fetch;let info;
+ globalThis.fetch=async(url,opts)=>{if(url.includes('/staff_profiles'))return response([{user_id:ID,role:'admin'}]);if(url.includes('queue_staff_notification_test')){info=JSON.parse(opts.body);return response({reference:'NPS-TEST'})}return before(url,opts)};
+ const h={Authorization:'Bearer valid'},closed={...env,INTAKE_MODE:'off',AUTOMATION_TOKEN:'x'.repeat(32),STAFF_NOTIFICATION_EMAIL:'staff@example.test'};
+ try{
+ assert.equal((await worker.fetch(req('staff/notification-test','POST',{idempotency_key:ID}),closed)).status,401);
+ assert.equal((await worker.fetch(req('staff/notification-test','POST',{idempotency_key:ID},h),{...closed,INTAKE_MODE:'live'})).status,403);
+ assert.equal((await worker.fetch(req('staff/notification-test','POST',{idempotency_key:ID},h),{...closed,AUTOMATION_TOKEN:''})).status,503);
+ assert.equal((await worker.fetch(req('staff/notification-test','POST',{idempotency_key:ID,email:'ignored@example.test'},h),closed)).status,201);
+ assert.deepEqual(info,{p_actor:ID,p_key:ID});
+ }finally{globalThis.fetch=before}
+});
+test('notification claim redirects fictional client acknowledgement to configured staff address',async()=>{
+ const before=globalThis.fetch;
+ globalThis.fetch=async(url,opts)=>url.includes('claim_jobs')?response([{kind:'client_ack',email:'fictional@example.invalid',test_only:true},{kind:'client_ack',email:'client@example.test',test_only:false}]):before(url,opts);
+ const token='x'.repeat(32),email='staff@example.test';
+ try{const r=await worker.fetch(req('internal/jobs/claim','POST',{limit:2},{Authorization:'Bearer '+token}),{...env,AUTOMATION_TOKEN:token,STAFF_NOTIFICATION_EMAIL:email});
+ assert.equal(r.status,200);const rows=await r.json();assert.equal(rows[0].email,email);assert.equal(rows[1].email,'client@example.test')
+ }finally{globalThis.fetch=before}
+});

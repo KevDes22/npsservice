@@ -25,9 +25,9 @@ function processNotifications() {
         try {
           const client = job.kind === 'client_ack';
           MailApp.sendEmail(job.email,
-            client ? 'NPS request received: '+job.reference : 'New NPS service enquiry: '+job.reference,
-            client ? 'Thank you for contacting Networths Professional Services. Your reference is '+job.reference+'. Our team will review your request.' :
-              'A new request needs review. Reference: '+job.reference+'\nStaff workspace: '+origin+'/#staff');
+            (job.test_only ? '[TEST ONLY] ' : '') + (client ? 'NPS request received: '+job.reference : 'New NPS service enquiry: '+job.reference),
+            (job.test_only ? 'This is a fictional internal delivery test. No real client enquiry is involved.\n\n' : '') + (client ? 'Thank you for contacting Networths Professional Services. Your reference is '+job.reference+'. Our team will review your request.' :
+              'A new request needs review. Reference: '+job.reference+'\nStaff workspace: '+origin+'/#staff'));
           outcome = 'sent';
         } catch (_) { outcome = 'uncertain'; }
       }
