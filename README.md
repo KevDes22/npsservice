@@ -1,41 +1,46 @@
-# NPS Intelligent Service Hub
+# NPS Intelligent Service Hub — connected pilot
+The existing Networths branded HTML/CSS/JS frontend now uses a Cloudflare Worker API, Supabase database and staff authentication. The former browser-only request workflow is removed. Cloudflare Workers serves the built static assets and API from the same origin.
 
-Interactive, frontend-only prototype for Networths Professional Services (NPS). The visual identity uses the supplied Networths logo and a gold, charcoal and white colour palette.
+## Local checks
+Node 24 recommended. `npm test` tests the Worker API against mock Supabase responses; `npm run build` copies only public assets into dist. Neither requires secrets or network. To run the actual Worker, install dependencies with `npm install`, create private `.dev.vars` based on `.dev.vars.example`, then `npm run dev`. No deployed database or live email is implied by the local tests.
 
-## Run locally
+## Pilot setup (organisation-controlled accounts)
+1. Create a free Supabase project for testing. Run `supabase/001_initial.sql` and `supabase/002_seed.sql` once, in order, in SQL Editor. These migrations deny browser database access and expose restricted RPCs only to the service role.
+2. Review the seeded proposed services; only after approval, activate individual services with `update public.services set active=true where id='marketing';` and equivalent approved IDs. Add approved FAQs to service_faqs. Never import browser demo records.
+3. In Authentication, disable public sign-up and create/invite a nominated staff user. Verify the email, configure secure passwords and recovery. Insert the corresponding Auth user UUID into staff_profiles with role admin or reviewer using SQL Editor. Do not expose database privileged keys.
+4. GitHub Actions deploys the pilot branch to the dedicated Cloudflare Worker with a Worker-scoped API token held in encrypted repository secrets. Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY, RATE_LIMIT_SECRET (random >=32 chars), AUTOMATION_TOKEN (random >=32 chars), STAFF_NOTIFICATION_EMAIL as Worker secrets. Do not commit credentials.
+5. Keep INTAKE_MODE=off (default) until the backend works. For controlled private staging use Cloudflare Access or an equivalent access restriction around the entire pilot, then change INTAKE_MODE=pilot and redeploy. Pilot screens explicitly ask for fictional information. Do not accept real client data until management approves the published privacy notice, catalogue, retention and production environment. INTAKE_MODE=live is deliberately not the default.
+6. Set AI_MODEL to a currently eligible Workers AI chat model and test model responses before launch. Leaving it empty disables actual inference but maintains explicitly labelled guided matching. Model responses are constrained to approved service IDs; the assistant is not an authorised quotation service. Common email/phone identifiers are redacted, not all possible personal information.
+7. Paste automation/Code.gs into the NPS-controlled Google Apps Script project. Set API_ORIGIN to the staging Worker origin and AUTOMATION_TOKEN to its private secret in Script Properties. Run processNotifications manually and authorise MailApp; then add a time-driven trigger every 5–10 minutes. Use only controlled test email addresses. Check notification_outbox for sent/failed/uncertain jobs. An uncertain job must be reconciled by staff rather than blindly resent. Do not assume an accepted email was delivered.
+8. Run the acceptance checklist below. Promote to production only after security/privacy review, full tests and management approval. Free infrastructure is quota-limited and may pause/fail; don't enable paid upgrades without approval.
 
-No package installation, build process, paid API or backend configuration is needed.
+## Acceptance checklist
+- Verify database migration applied on a real Supabase project; confirm anon/authenticated direct table and RPC access denied.
+- Open two separate browser sessions. Submit a fictional request and verify matching reference/record in staff session. Retry same request key and verify one record and two jobs.
+- Test reviewer/admin permissions, disabled accounts, role changes, invalid inputs, request assignment and internal notes. Check request_events audit history.
+- Confirm actual Workers AI mode with a configured model, valid/invalid goals, quota failure, and graceful fallback. Test prompt injection and PII handling.
+- Verify two test emails arrive and failed/uncertain notifications are visible in database. Check actual rate and resource limits. Test backup/restore, retention, privacy and production deployment before real intake.
 
-1. Clone or download this repository.
-2. From the repository root, start a static web server:
+## Known limitations in this iteration
+- Pilot is deployed at https://nps-service-hub.destinykevin005.workers.dev/. SQL migrations and the initial Worker build are verified; live database connection, staff login, AI inference, and email automation must be individually verified before intake opens.
+- Admin service/FAQ/staff management is currently via Supabase SQL/dashboard, not in-app CMS. Staff login is password-based with an in-memory token; session expiration requires re-login. MFA/account recovery setup and verification pending.
+- Staff records are paged (100 per page); search, counts and CSV export are current-page only. Reviewer can view shared requests; only admins assign and export. No client portal or booking integration. Notification reconciliation is manual in database.
+- Rate limiting is DB-backed; configure periodic cleanup for expired rate_buckets. Production abuse protection, global analytics, notification status UI, audit export, secure privacy policy and deployment review remain outstanding.
+- No paid subscriptions or provider resources are provisioned by committing this branch.
 
-   ```bash
-   python -m http.server 8000
-   ```
+### Private assistant test with intake closed
+With `INTAKE_MODE=off`, sign in as active staff and open AI assistant without refreshing the page. The assistant authenticates the staff session and labels AI inference versus fallback. If no services have been approved, only this protected preview may use the draft catalogue (never public recommendations). Use fictional goals; public request submission stays closed. The configured model is `@cf/meta/llama-3.1-8b-instruct-fp8-fast`; check eligibility and free-tier limits before launch.
 
-3. Open <http://localhost:8000> in your browser.
+### Reporting, conversion and consultation
+Apply the additive migration `supabase/003_reporting.sql` on the existing test database after reviewing it; it creates a protected lead-outcomes table and staff-only RPCs. The reporting dashboard uses database-wide counts within the selected UTC date range, excludes the `staff-test-v1` and `pilot-v1` records, and distinguishes lead conversion from delivery status. The report and conversion panel show errors without blocking existing request management if the migration is not applied. No existing lead is assumed converted. For public launch set a management-approved live `PRIVACY_VERSION` distinct from the pilot identifier; real submissions fail closed until then. Set `CONSULTATION_BOOKING_URL` as a Worker secret to the NPS-controlled Google Calendar appointment schedule URL (calendar.google.com/calendar/appointments/... or calendar.app.google/...). The consultation page links to Google's hosted scheduling interface where Google manages slots, confirmations, changes and cancellations; it does not copy appointment data into Supabase. Staff can preview the scheduling link while intake is closed. Keep all public intake closed until approval, security review and live integration tests are complete.
 
-Alternatively, open `index.html` directly in a modern web browser. Serving it over HTTP is recommended for consistent browser storage behaviour.
+### Controlled notification test
+Apply `supabase/004_notification_test.sql` after the existing staff pilot setup and reporting migration, and update the NPS-owned Apps Script from `automation/Code.gs`. Set Worker secrets `AUTOMATION_TOKEN` (random >=32 chars) and `STAFF_NOTIFICATION_EMAIL` (controlled NPS mailbox); configure matching Script Properties and authorize MailApp. Admins may use **Queue test emails** in the closed preview. This queues two jobs for a fictional request, both directed to the configured staff mailbox, labelled TEST ONLY. The test requires a functioning Apps Script trigger or manual run; queue creation does not prove delivery. No automatic client communication occurs while intake is off. Verify both messages and the outbox before enabling live intake.
 
-## Prototype features
+### Knowledge-based assistant (current pilot)
 
-- Responsive overview and searchable service catalogue with service details.
-- Simulated AI assistant using local keyword-based service matching.
-- Service request form with fictional example details, validation and confirmation.
-- Demo staff dashboard with local request records, search, filtering, status updates, and CSV export.
+The default chatbot is deterministic and model-independent. The Worker matches public NPS services and published FAQs using phrase scoring, spelling-tolerant terms and bounded user-message context. The response never calls Workers AI or a paid LLM. The AI binding is not configured in the current deployment.
 
-## Repository structure
+Apply `supabase/005_knowledge_chatbot.sql` after migrations 001–004. It adds FAQ keywords, eight starter **drafts** for management review, and daily aggregate intent/service counts. No chat transcripts are written to the database. The assistant is available for catalogue guidance even when `INTAKE_MODE=off`; public request submission and booking remain closed. Staff administrators can edit and publish approved FAQs through Staff dashboard → Knowledge base. Reviewers and anonymous users cannot edit or access draft FAQs or analytics. The seven existing active services are unchanged.
 
-- `index.html` — HTML and responsive styles.
-- `app.js` — Catalogue, recommendation simulation, navigation, requests, and dashboard interactions.
-- `networths-logo.webp` — Original Networths logo provided for this project.
-
-## Important limitations
-
-This is a frontend demonstration only. It does not make real AI calls, send emails, authenticate staff, or create records in a shared database. Requests are stored in the browser's local storage; use fictional information only. The proposed service catalogue requires management approval. Typography is provisional until corporate website specifications are supplied.
-
-The next phase is backend integration, authenticated staff access, an approved service knowledge base, real AI recommendations, and notification automation.
-
-## Deployment
-
-Serve the three frontend files together from the root of any static web host, or place them in a dedicated subdirectory of the corporate website. No server-side runtime is needed for the demonstration.
+Run `npm test` and `npm run build` before deployment. A previous experimental LLM implementation remains in Git history if a future approved budget makes generative AI desirable. Live provider fees and database/hosting usage remain subject to the providers' terms.
